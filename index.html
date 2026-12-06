@@ -251,6 +251,11 @@
     cursor: pointer;
   }
   .tp-scope button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+  /* 반복 항목을 '이 항목만' 수정할 때는 반복 설정을 감춘다 */
+  .tp-form.scope-one #tp-t-rep,
+  .tp-form.scope-one #tp-fold-rep,
+  .tp-form.scope-one .tp-rep-box,
+  .tp-form.scope-one #tp-rep-note { display: none !important; }
 
   .tp-rep-box { display: none; margin-bottom: 11px; }
   .tp-rep-box input[type="date"] {
@@ -1176,15 +1181,18 @@
     <div class="tp-field tp-fold" id="tp-fold-state">
       <label class="tp-label" for="tp-state">진행 상태</label>
       <select id="tp-state" class="tp-prio-sel">
-        <option value="p0">대기 · 0%</option>
-        <option value="p25">진행 중 · 25%</option>
-        <option value="p50">진행 중 · 50%</option>
-        <option value="p75">진행 중 · 75%</option>
-        <option value="p100">진행 중 · 100%</option>
+        <option value="p0">대기</option>
+        <option value="pi">진행 중</option>
         <option value="done">완료</option>
         <option value="delegate">위임</option>
         <option value="cancel">취소</option>
       </select>
+    </div>
+
+    <div class="tp-routine-msg" id="tp-routine-msg"></div>
+    <div class="tp-scope" id="tp-scope">
+      <button type="button" data-sc="one" aria-pressed="true">이 항목만 수정</button>
+      <button type="button" data-sc="all" aria-pressed="false">이후 전체 수정</button>
     </div>
 
     <div class="tp-field tp-fold" id="tp-fold-rep">
@@ -1249,12 +1257,6 @@
     </div>
 
     <p class="tp-rep-note" id="tp-rep-note"></p>
-
-    <div class="tp-routine-msg" id="tp-routine-msg"></div>
-    <div class="tp-scope" id="tp-scope">
-      <button type="button" data-sc="one" aria-pressed="true">이 항목만</button>
-      <button type="button" data-sc="all" aria-pressed="false">이후 전체</button>
-    </div>
 
     <button class="tp-submit" id="tp-save">목록에 넣기</button>
     <button class="tp-cancel" id="tp-cancel">닫기</button>
@@ -1369,6 +1371,8 @@
     }
     return 'B0';
   }
+
+  function progLabel(t) { return (Number(t.progress) || 0) > 0 ? '진행 중' : '대기'; }
 
   function lateDays(t) {
     if (t.done || !t.due) return 0;
@@ -1855,7 +1859,7 @@
     if (late) meta.push('<span class="late">' + lateDays(t) + '일 지연</span>');
     if (t.rid) meta.push('<span>\u21BB 반복</span>');
     if (t.done) meta.push('<span>' + (t.doneAt ? hhmm(t.doneAt) + ' ' : '') + outcomeOf(t).label + '</span>');
-    if (!t.done) meta.push('<span>' + (t.progress || 0) + '%</span>');
+    if (!t.done) meta.push('<span>' + progLabel(t) + '</span>');
     if (!t.done && t.remind) {
       var sameDay = !t.due || t.due === t.on;
       meta.push('<span>\u23F0 ' + (sameDay ? '' : esc(fmtDue(t.due)) + ' ') + esc(t.remind) + '</span>');
@@ -1876,8 +1880,7 @@
     var acts = t.done
       ? '<button data-act="undo" data-id="' + t.id + '">되돌리기</button>' +
         '<button data-act="del" data-id="' + t.id + '">삭제</button>'
-      : '<button data-act="prog" data-id="' + t.id + '">' +
-        ((t.progress || 0) >= 100 ? '완료 처리' : '진행 +25%') + '</button>' +
+      : ((t.progress || 0) > 0 ? '' : '<button data-act="prog" data-id="' + t.id + '">진행 중</button>') +
         '<button data-act="note" data-id="' + t.id + '">메모</button>' +
         '<button data-act="close" data-id="' + t.id + '">처리</button>';
 
@@ -1901,7 +1904,6 @@
       '<div class="tp-body">' +
         '<button class="tp-title" data-act="edit" data-id="' + t.id + '">' + esc(t.title) + '</button>' +
         '<div class="tp-meta">' + meta.join('') + '</div>' +
-        '<div class="tp-bar"><i style="width:' + (t.done ? 100 : (t.progress || 0)) + '%"></i></div>' +
         '<div class="tp-acts">' + acts + '</div>' + outcomeBox + noteForm + notes +
       '</div></article>';
   }
@@ -2099,6 +2101,7 @@
       var end = endDateOf(t);
       if (d === end) return true;                      // 종료 날짜 = 처리 표시
       if (t.rid) return false;                         // 반복은 구간을 만들지 않는다
+      if (t.keepOn && d === t.on) return true;        // '이 항목만' 분리로 남긴 지연 이력은 원래 날짜에도 표시
       return !!(t.due && d > t.due && d < end);        // 지연 ~ 완료 사이
     }
     if (d === t.on) return true;
@@ -2122,7 +2125,7 @@
     }
     var lt = lateOn(t, d);
     if (lt > 0) return '<span class="tp-chip late">' + lt + '일 지연</span>';
-    if (t.progress > 0) return '<span class="tp-chip prog">' + t.progress + '%</span>';
+    if (t.progress > 0) return '<span class="tp-chip prog">진행 중</span>';
     return '<span class="tp-chip">대기</span>';
   }
 
@@ -2204,8 +2207,7 @@
     if (t.done) {
       h += '<button data-act="undo" data-id="' + t.id + '">되돌리기</button>';
     } else {
-      h += '<button data-act="prog" data-id="' + t.id + '">' +
-        ((t.progress || 0) >= 100 ? '완료 처리' : '진행 +25%') + '</button>';
+      if (!((t.progress || 0) > 0)) h += '<button data-act="prog" data-id="' + t.id + '">진행 중</button>';
       h += '<button data-act="oc" data-o="done" data-id="' + t.id + '">완료</button>' +
         '<button data-act="oc" data-o="delegate" data-id="' + t.id + '">위임</button>' +
         '<button data-act="oc" data-o="cancel" data-id="' + t.id + '">취소</button>' +
@@ -2309,6 +2311,52 @@
     return null;
   }
 
+  /**
+   * 반복 항목 '이 항목만 수정':
+   * 수정 중인 날짜(오늘) 기준으로 원래 반복 항목을 걷어내고, 지정 날짜에 단독 항목을 새로 만든다.
+   * - 지난 날짜에서 미완료로 남아 있던 건은 어제까지 지연 이력으로 남긴다.
+   * - 반복 규칙과 다른 날짜 회차는 그대로 둔다.
+   */
+  function splitOne(t, title, owner, viewDate) {
+    var today = todayISO();
+    var prevOn = t.on, prevDue = t.due;
+    var past = !t.done && prevOn && prevOn < today;
+
+    var newOn = el('tp-on').value || state.date;
+    if (past && newOn === prevOn) newOn = today;           // 날짜를 그대로 두면 오늘부터
+    var newDue = el('tp-due').value || null;
+    if (newDue && newDue === prevDue && prevDue === prevOn && newOn !== prevOn) newDue = newOn;
+
+    var nt = {
+      id: 't' + Date.now() + Math.floor(Math.random() * 900 + 100),
+      title: title, owner: owner, prio: state.prio,
+      on: newOn, due: newDue, remind: el('tp-remind').value || null,
+      rid: null, progress: t.progress || 0,
+      notes: (t.notes || []).slice(),
+      done: !!t.done, outcome: t.outcome || null, doneAt: t.doneAt || null, doneOn: t.doneOn || null,
+      createdAt: Date.now(), seq: Date.now(), nid: nextNid()
+    };
+    applyState(nt, el('tp-state').value);
+
+    if (past) {
+      // 원래 건: 반복에서 떼어 내고 어제까지 지연 이력으로 남긴다
+      t.rid = null;
+      if (!t.due) t.due = prevOn;
+      t.done = true; t.outcome = 'postpone'; t.keepOn = true;
+      t.doneAt = Date.now(); t.doneOn = addDaysISO(today, -1);
+    } else {
+      state.tasks = state.tasks.filter(function (x) { return x.id !== t.id; });
+    }
+    state.tasks.push(nt);
+
+    state.date = showsOn(nt, viewDate) ? viewDate : endDateOf(nt);
+    state.calMonth = state.date.slice(0, 7);
+    state.tab = 'day';
+    info(past
+      ? '어제까지는 지연으로 남기고 ' + fmtDue(newOn) + '에 단독 항목으로 만들었습니다'
+      : '반복에서 분리해 ' + fmtDue(newOn) + '에 단독 항목으로 만들었습니다');
+  }
+
   function add() {
     var title = el('tp-title').value.replace(/[ \t]+$/gm, '').trim();
     if (!title) { el('tp-title').focus(); return; }
@@ -2318,6 +2366,13 @@
 
     if (state.editId) {
       var t = find(state.editId);
+      var tr = (t && t.rid) ? findRule(t.rid) : null;
+      if (t && tr && tr.active && state.scope !== 'all') {
+        splitOne(t, title, owner, viewDate);
+        closeForm();
+        syncTabs(); render(); save(); syncNotifications();
+        return;
+      }
       if (t) {
         var prevOn = t.on;
         t.title = title;
@@ -2567,8 +2622,7 @@
   function stateValue(t) {
     if (!t) return 'p0';
     if (t.done) return t.outcome && t.outcome !== 'postpone' ? t.outcome : 'done';
-    var pg = Math.round((Number(t.progress) || 0) / 25) * 25;
-    return 'p' + Math.min(100, Math.max(0, pg));
+    return (Number(t.progress) || 0) > 0 ? 'pi' : 'p0';
   }
 
   /** 드롭박스 값을 항목에 반영 */
@@ -2578,7 +2632,7 @@
       t.outcome = null;
       t.doneAt = null;
       t.doneOn = null;
-      t.progress = Math.min(100, Math.max(0, parseInt(v.slice(1), 10) || 0));
+      t.progress = v === 'pi' ? 50 : 0;     // 진행 중 = 50, 대기 = 0 (단계 구분 없음)
     } else {
       if (!t.done) { t.doneAt = Date.now(); t.doneOn = todayISO(); }
       t.done = true;
@@ -2614,6 +2668,7 @@
       x.setAttribute('aria-pressed', x.dataset.sc === v ? 'true' : 'false');
     });
     var onRoutine = el('tp-scope').classList.contains('on');
+    el('tp-form').classList.toggle('scope-one', onRoutine && v !== 'all');
     el('tp-del').textContent = (onRoutine && v === 'all')
       ? '이 날짜 이후 반복분 모두 삭제'
       : '이 할 일 삭제';
@@ -2652,7 +2707,7 @@
       setScope('one');
       if (rr) {
         el('tp-routine-msg').textContent = rr.active
-          ? '반복 항목입니다(' + ruleText(rr) + '). 아래에서 수정 범위를 고르세요.'
+          ? '반복 항목입니다(' + ruleText(rr) + '). 수정 범위를 고르세요.'
           : '반복이 중단된 항목입니다. 다시 설정하면 앞으로의 항목이 만들어집니다.';
       }
     } else {
@@ -2780,12 +2835,8 @@
     if (act === 'datetap') { dateTap(); return; }
 
     if (act === 'prog') {
-      if ((t.progress || 0) >= 100) {
-        t.done = true; t.doneAt = Date.now(); t.doneOn = todayISO(); t.outcome = 'done';
-        state.stepOpen = null;
-      } else {
-        t.progress = Math.min(100, (t.progress || 0) + 25);
-      }
+      t.progress = 50;            // 대기 → 진행 중
+      state.stepOpen = null;
     }
     else if (act === 'note') { state.noteOpen = state.noteOpen === t.id ? null : t.id; render(); return; }
     else if (act === 'notesave') {
@@ -2837,7 +2888,7 @@
     else if (act === 'done') { t.done = true; t.doneAt = Date.now(); t.doneOn = todayISO(); t.outcome = 'done'; t.progress = 100; }
     else if (act === 'undo') {
       t.done = false; t.doneAt = null; t.doneOn = null; t.outcome = null;
-      if (t.progress >= 100) t.progress = 75;
+      t.progress = 50;            // 되돌리면 진행 중
     }
     else if (act === 'del') { state.tasks = state.tasks.filter(function (x) { return x.id !== t.id; }); }
     else return;
@@ -2847,7 +2898,7 @@
   });
 
   el('tp-open').addEventListener('click', function () { openForm(null); });
-  el('tp-cancel').addEventListener('click', closeForm);
+  el('tp-cancel').addEventListener('click', function () { closeForm(); syncTabs(); render(); });
   el('tp-save').addEventListener('click', add);
 
   el('tp-del').addEventListener('click', function () {
@@ -2910,7 +2961,7 @@
     var open = state.tasks.filter(function (t) { return !t.done && (!t.on || dayDiff(t.on) >= 0); });
     var lines = open.map(function (t) {
       var late = lateDays(t) > 0 ? ' (' + lateDays(t) + '일 지연)' : '';
-      return '[' + t.prio + '] ' + t.title + ' \u2014 ' + fmtDue(t.on) + ' ' + (t.progress || 0) + '%' + late;
+      return '[' + t.prio + '] ' + t.title + ' \u2014 ' + fmtDue(t.on) + ' ' + progLabel(t) + late;
     });
     copyText('오늘 할 일\n' + (lines.length ? lines.join('\n') : '없음'), this, '목록');
   });
@@ -3143,6 +3194,7 @@
         doneOn: t.doneOn || (t.done ? (t.on || todayISO()) : null),
         seq: Number(t.seq) || Number(t.createdAt) || Date.now(),
         nid: Number(t.nid) || 0,
+        keepOn: !!t.keepOn || undefined,
         createdAt: t.createdAt || Date.now()
       };
     });
